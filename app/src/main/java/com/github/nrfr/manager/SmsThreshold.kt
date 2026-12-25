@@ -4,24 +4,23 @@ import android.content.Context
 import android.os.PersistableBundle
 import android.telephony.CarrierConfigManager
 import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 
-/** Reads and temporarily overrides ONE carrier config key for the SIM in slot 0 (phoneId 0). */
+/** Reads and temporarily overrides ONE carrier config key for the SIM in slot 1 (phoneId 0). */
 object SmsThreshold {
     private const val KEY = "smsToMmsTextThreshold"
 
     data class State(val subId: Int, val sim: String, val value: Int?)
 
     fun read(context: Context): State {
-        var state: State? = null
-        DelegatedCarrierConfigOverride.runWithShellPermission {
-            val sim = context.getSystemService(SubscriptionManager::class.java)
-                .getActiveSubscriptionInfoForSimSlotIndex(0) ?: error("No SIM in slot 1")
-            val config = context.getSystemService(CarrierConfigManager::class.java)
-                .getConfigForSubId(sim.subscriptionId)
-            val value = config?.takeIf { it.containsKey(KEY) }?.getInt(KEY)
-            state = State(sim.subscriptionId, sim.carrierName.toString(), value)
-        }
-        return state!!
+        val subId = SubscriptionManager.getSubscriptionId(0)
+        check(SubscriptionManager.isValidSubscriptionId(subId)) { "No SIM in slot 1" }
+        val sim = context.getSystemService(TelephonyManager::class.java)
+            .createForSubscriptionId(subId).simOperatorName
+        val config = context.getSystemService(CarrierConfigManager::class.java)
+            .getConfigForSubId(subId)
+        val value = config?.takeIf { it.containsKey(KEY) }?.getInt(KEY)
+        return State(subId, sim, value)
     }
 
     fun apply(context: Context, value: Int): State =
@@ -45,7 +44,6 @@ object SmsThreshold {
             Thread.sleep(250)
             state = read(context)
         }
-        // Clearing may legitimately leave the number unchanged.
         if (bundle == null) return state
         error("Value did not change. " + (direct.exceptionOrNull()?.message ?: ""))
     }
