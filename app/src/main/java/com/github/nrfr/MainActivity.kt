@@ -1,143 +1,64 @@
 package com.github.nrfr
 
-import android.content.pm.PackageManager
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import com.github.nrfr.manager.CarrierConfigManager
-import com.github.nrfr.manager.OperationState
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import com.github.nrfr.manager.ShizukuHelper
-import com.github.nrfr.ui.screens.AboutScreen
-import com.github.nrfr.ui.screens.MainScreen
-import com.github.nrfr.ui.screens.ShizukuBlockReason
-import com.github.nrfr.ui.screens.ShizukuNotReadyScreen
-import com.github.nrfr.ui.screens.resolveShizukuBlockReason
-import com.github.nrfr.ui.theme.NrfrTheme
-import org.lsposed.hiddenapibypass.HiddenApiBypass
-import rikka.shizuku.Shizuku
+import com.github.nrfr.manager.SmsThreshold
+import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
-    private var isShizukuReady by mutableStateOf(false)
-    private var shizukuBlockReason by mutableStateOf(ShizukuBlockReason.SERVICE_NOT_RUNNING)
-    private var showAbout by mutableStateOf(false)
-    private var autoPermissionRequestAttempted = false
-    private var syncTriggered = false
-
-    private val permissionListener =
-        Shizuku.OnRequestPermissionResultListener { _, grantResult ->
-            runOnUiThread {
-                updateShizukuStatus()
-                if (grantResult != PackageManager.PERMISSION_GRANTED) {
-                    Toast.makeText(this, "未授予 Shizuku 权限", Toast.LENGTH_LONG).show()
-                } else {
-                    triggerSyncWhenShizukuReady()
-                }
-            }
-        }
-
-    private val binderListener = Shizuku.OnBinderReceivedListener {
-        runOnUiThread {
-            updateShizukuStatus()
-            requestShizukuPermissionAutomatically()
-            triggerSyncWhenShizukuReady()
-        }
-    }
-
-    private val binderDeadListener = Shizuku.OnBinderDeadListener {
-        runOnUiThread { updateShizukuStatus() }
-    }
+    private var state by mutableStateOf<SmsThreshold.State?>(null)
+    private var message by mutableStateOf("Tap Read")
+    private var busy by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        OperationState.reset()
-
-        HiddenApiBypass.addHiddenApiExemptions("L")
-        HiddenApiBypass.addHiddenApiExemptions("I")
-
-        runCatching {
-            Shizuku.addRequestPermissionResultListener(permissionListener)
-            Shizuku.addBinderReceivedListener(binderListener)
-            Shizuku.addBinderDeadListener(binderDeadListener)
-        }
-
-        updateShizukuStatus()
-        requestShizukuPermissionAutomatically()
-        triggerSyncWhenShizukuReady()
-
         setContent {
-            NrfrTheme {
-                if (showAbout) {
-                    AboutScreen(onBack = { showAbout = false })
-                } else if (isShizukuReady) {
-                    MainScreen(onShowAbout = { showAbout = true })
-                } else {
-                    ShizukuNotReadyScreen(
-                        reason = shizukuBlockReason,
-                        onRequestPermission = { requestShizukuPermission() }
-                    )
+            var input by remember { mutableStateOf("100") }
+            val number = input.toIntOrNull()?.takeIf { it in 2..255 }
+            MaterialTheme(if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+                Surface(Modifier.fillMaxSize()) {
+                    Column(Modifier.systemBarsPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("SIM: ${state?.sim ?: "-"}")
+                        Text("smsToMmsTextThreshold: ${state?.value ?: "-"}")
+                        OutlinedTextField(input, { input = it }, label = { Text("New value (2-255)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                        Button(onClick = { act { SmsThreshold.read(this@MainActivity) } }, enabled = !busy) { Text("Read") }
+                        Button(onClick = { act { SmsThreshold.apply(this@MainActivity, number!!) } },
+                            enabled = !busy && state != null && number != null) { Text("Apply temporary override") }
+                        OutlinedButton(onClick = { act { SmsThreshold.clear(this@MainActivity, state?.value) } },
+                            enabled = !busy && state != null) { Text("Clear override") }
+                        Text(message)
+                    }
                 }
             }
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        updateShizukuStatus()
-        triggerSyncWhenShizukuReady()
-    }
-
-    private fun requestShizukuPermission() {
-        if (!ShizukuHelper.isBinderAvailable()) {
-            Toast.makeText(this, "请先启动 Shizuku 服务", Toast.LENGTH_LONG).show()
-            updateShizukuStatus()
+    private fun act(action: () -> SmsThreshold.State) {
+        if (!ShizukuHelper.hasPermission()) {
+            val running = ShizukuHelper.requestPermissionIfNeeded()
+            message = if (running) "Allow in Shizuku, then tap again" else "Start Shizuku first"
             return
         }
-        ShizukuHelper.requestPermissionIfNeeded()
-        updateShizukuStatus()
-    }
-
-    private fun requestShizukuPermissionAutomatically() {
-        if (autoPermissionRequestAttempted || ShizukuHelper.hasPermission()) return
-        if (ShizukuHelper.isBinderAvailable()) {
-            autoPermissionRequestAttempted = true
-            ShizukuHelper.requestPermissionIfNeeded()
-        }
-    }
-
-    private fun updateShizukuStatus() {
-        isShizukuReady = ShizukuHelper.hasPermission()
-        if (!isShizukuReady) {
-            shizukuBlockReason = resolveShizukuBlockReason(this)
-        }
-    }
-
-    /** Shizuku 连上后：若本开机尚未清理，则清成无覆盖默认状态。 */
-    private fun triggerSyncWhenShizukuReady() {
-        if (!ShizukuHelper.hasPermission() || syncTriggered) {
-            return
-        }
-        syncTriggered = true
-        Thread({
-            runCatching {
-                CarrierConfigManager.ensureClearedAfterReboot(applicationContext)
-            }.onFailure {
-                syncTriggered = false
+        busy = true
+        message = "Working..."
+        thread {
+            val result = runCatching(action)
+            runOnUiThread {
+                busy = false
+                result.onSuccess { state = it; message = "Done" }
+                    .onFailure { message = "Failed: ${it.cause?.message ?: it.message}" }
             }
-        }, "NrfrBootClear").start()
-    }
-
-    override fun onDestroy() {
-        runCatching {
-            Shizuku.removeRequestPermissionResultListener(permissionListener)
-            Shizuku.removeBinderReceivedListener(binderListener)
-            Shizuku.removeBinderDeadListener(binderDeadListener)
         }
-        super.onDestroy()
     }
 }

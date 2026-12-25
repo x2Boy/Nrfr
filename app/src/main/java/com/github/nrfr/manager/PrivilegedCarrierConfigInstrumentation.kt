@@ -45,7 +45,7 @@ class PrivilegedCarrierConfigInstrumentation : Instrumentation() {
                 lastError = error
             } finally {
                 val result = Bundle().apply {
-                    lastError?.let { TelephonyHiddenApi.unwrapCause(it) }?.let { cause ->
+                    lastError?.let { it.cause ?: it }?.let { cause ->
                         putString("error", cause.message ?: cause.javaClass.simpleName)
                     }
                 }
@@ -114,15 +114,7 @@ class PrivilegedCarrierConfigInstrumentation : Instrumentation() {
             arguments.getParcelable<PersistableBundle>(ARG_CONFIG)?.let { return it }
         }
 
-        return PersistableBundle().apply {
-            arguments.getString("countryCode")?.takeIf { it.length == 2 }?.let {
-                putString(CarrierConfigManager.KEY_SIM_COUNTRY_ISO_OVERRIDE_STRING, it.lowercase())
-            }
-            arguments.getString("carrierName")?.takeIf { it.isNotBlank() }?.let {
-                putBoolean(CarrierConfigManager.KEY_CARRIER_NAME_OVERRIDE_BOOL, true)
-                putString(CarrierConfigManager.KEY_CARRIER_NAME_STRING, it)
-            }
-        }.takeIf { !it.isEmpty }
+        error("Missing config")
     }
 
     private fun invokeOverrideConfig(
@@ -143,11 +135,6 @@ class PrivilegedCarrierConfigInstrumentation : Instrumentation() {
             method.invoke(manager, subId, bundle, persistent)
         } catch (e: InvocationTargetException) {
             throw e.targetException ?: e
-        }
-        if (bundle == null) {
-            SubscriptionHiddenApi.syncAfterRestoreBlocking(appContext, subId)
-        } else {
-            SubscriptionHiddenApi.syncAfterOverrideBlocking(appContext, subId, bundle)
         }
     }
 }

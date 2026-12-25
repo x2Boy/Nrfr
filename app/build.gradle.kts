@@ -9,7 +9,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.lmhcodes.nrfr"
+        applicationId = "com.eliot.smsthreshold"
         minSdk = 26
         targetSdk = 35
         versionCode = 35
