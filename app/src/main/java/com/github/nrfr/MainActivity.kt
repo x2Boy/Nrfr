@@ -1,6 +1,10 @@
 package com.github.nrfr
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -37,11 +41,24 @@ class MainActivity : ComponentActivity() {
                             enabled = !busy && state != null && number != null) { Text("Apply temporary override") }
                         OutlinedButton(onClick = { act { SmsThreshold.clear(this@MainActivity, state?.value) } },
                             enabled = !busy && state != null) { Text("Clear override") }
+                        OutlinedButton(onClick = { fixBattery() }) { Text("Fix battery settings so this keeps working") }
                         Text(message)
                     }
                 }
             }
         }
+    }
+
+    private fun fixBattery() {
+        val pm = getSystemService(PowerManager::class.java)
+        val intent = if (pm.isIgnoringBatteryOptimizations(packageName)) {
+            // Standard switch is already off. This opens our own App info page;
+            // look there for Samsung's separate "Battery" > "Put app to sleep" toggle and turn it off too.
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        } else {
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+        }
+        startActivity(intent)
     }
 
     private fun act(action: () -> SmsThreshold.State) {
